@@ -116,7 +116,10 @@ PAGImageView.asset(
   repeatCount: PAGImageView.REPEAT_COUNT_LOOP,
   initProgress: 0.25,
   autoPlay: true,
-  cacheAllFramesInMemory: false, // 默认按需解码；true 时一次性缓存所有帧的 RGBA
+  // 开启后：第一轮播放时边解码边缓存每一帧 RGBA，第二轮起完全脱离 PAGDecoder，
+  // 循环播放零额外解码开销，所有帧缓存填满后还会主动释放 native decoder。
+  // 内存代价 ~ width*height*4*frameCount 字节，适合循环播放的小动画。
+  cacheAllFramesInMemory: true,
   maxFrameRate: 30,              // 可选，限制解码帧率
 )
 ```

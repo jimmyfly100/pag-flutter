@@ -77,7 +77,7 @@ class _MyListHomeState extends State<MyHome> {
               visible: visible,
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  const crossAxisCount = 8;
+                  const crossAxisCount = 4;
                   const spacing = 4.0;
                   final cellSize =
                       (constraints.maxWidth - spacing * (crossAxisCount - 1) - 8) /
@@ -104,7 +104,7 @@ class _MyListHomeState extends State<MyHome> {
                         );
                       }
                       return _buildPag(
-                        assetName: 'data/${index % 5}.pag',
+                        assetName: 'data/${index % 50}.pag',
                         width: cellSize,
                         height: cellSize,
                         itemKey: ValueKey('asset_$index'),
@@ -135,6 +135,7 @@ class _MyListHomeState extends State<MyHome> {
           repeatCount: PAGImageView.REPEAT_COUNT_LOOP,
           initProgress: 0.25,
           autoPlay: true,
+          cacheAllFramesInMemory: true,
           key: itemKey,
         );
       }
@@ -145,6 +146,7 @@ class _MyListHomeState extends State<MyHome> {
         repeatCount: PAGImageView.REPEAT_COUNT_LOOP,
         initProgress: 0.25,
         autoPlay: true,
+        cacheAllFramesInMemory: true,
         key: itemKey,
       );
     }

@@ -3,10 +3,11 @@
   共享内存（DirectByteBuffer），Flutter 侧通过 `dart:ffi` 零拷贝读取并用 `RawImage` 显示。整个过程不
   向 Flutter `TextureRegistry` 注册任何 SurfaceProducer，从根本上解决了同屏 PAG 动画过多导致 EGL
   Surface / HardwareBuffer 资源耗尽的问题。
-* `PAGImageView` 支持 `cacheAllFramesInMemory`（一次性把所有帧缓存到内存）和 `maxFrameRate`
-  （限制解码帧率）两个可选参数，API 与 `PAGView` 完全对齐，包含 `start/pause/stop/setProgress/
-  getLayersUnderPoint` 控制接口及全套播放事件回调。
-* 非 Android 平台上 `PAGImageView` 会透明回退到 `PAGView`，无需用户判断平台。
+* `PAGImageView` 的 `cacheAllFramesInMemory` 走 lazy 缓存策略：动画第一轮播放时边解码边把每一帧的
+  RGBA 缓存下来，第二轮起完全脱离 `PAGDecoder`，循环播放零额外解码开销；所有帧缓存填满后还会
+  主动释放 native `PAGDecoder` + `Bitmap` 进一步节省资源。配合 `maxFrameRate` 可控制解码帧率上限。
+* API 与 `PAGView` 完全对齐，包含 `start/pause/stop/setProgress/getLayersUnderPoint` 控制接口
+  及全套播放事件回调；非 Android 平台透明回退到 `PAGView`，无需用户判断平台。
 
 ## 1.0.10
 * 修复 Flutter 3.27+ 上 Impeller(Vulkan) 后端在 App 进入后台 / 低内存场景下崩溃的问题

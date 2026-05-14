@@ -121,7 +121,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "1.0.10+flutter3.29"
+    version: "1.0.11+flutter3.29"
   path:
     dependency: transitive
     description:

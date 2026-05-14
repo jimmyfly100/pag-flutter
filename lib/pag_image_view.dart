@@ -43,7 +43,11 @@ class PAGImageView extends StatefulWidget {
   /// 循环次数，-1 表示无限循环
   final int repeatCount;
 
-  /// 一次性把所有帧渲染到内存中（用空间换时间，适合短动画 + 不希望首帧延迟的场景）
+  /// 开启帧缓存（lazy）：动画第一轮播放时边解码边缓存每一帧的 RGBA，
+  /// 第二轮起完全脱离 PAGDecoder，循环播放零额外开销。所有帧缓存填满后还会
+  /// 主动释放 native PAGDecoder + Bitmap，节省 native 资源。
+  ///
+  /// 内存代价 ~ `width * height * 4 * frameCount` 字节，适合循环播放的短小动画。
   final bool cacheAllFramesInMemory;
 
   /// 限制解码的最大帧率，<=0 表示用动画自身帧率
@@ -195,12 +199,19 @@ class PAGImageViewState extends State<PAGImageView>
   bool get _isImageViewSupported => Platform.isAndroid;
 
   Future<void> _bootstrap() async {
+    // 把 widget 期望显示尺寸（dp）换算成目标像素尺寸，让 native 按显示分辨率 down-scale
+    // 解码，避免按 PAG 原图大尺寸渲染导致的内存爆炸。
+    final dpr = WidgetsBinding.instance.platformDispatcher.implicitView?.devicePixelRatio ?? 1.0;
+    final tw = widget.width != null ? (widget.width! * dpr).round() : 0;
+    final th = widget.height != null ? (widget.height! * dpr).round() : 0;
     final args = <String, dynamic>{
       'assetName': widget.assetName,
       'package': widget.package,
       'url': widget.url,
       'bytesData': widget.bytesData,
       'cacheAllFrames': widget.cacheAllFramesInMemory,
+      'targetWidth': tw,
+      'targetHeight': th,
       if (widget.maxFrameRate != null) 'maxFrameRate': widget.maxFrameRate,
     };
 

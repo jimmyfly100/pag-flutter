@@ -112,6 +112,8 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
     final static String _argumentFrameIndex = "frameIndex";
     final static String _argumentCacheAllFrames = "cacheAllFrames";
     final static String _argumentMaxFrameRate = "maxFrameRate";
+    final static String _argumentTargetWidth = "targetWidth";
+    final static String _argumentTargetHeight = "targetHeight";
     final static String _argumentBufferAddress = "bufferAddress";
     final static String _argumentBufferLength = "bufferLength";
     final static String _argumentFrameCount = "frameCount";
@@ -599,9 +601,15 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
         final String flutterPackage = call.argument(_argumentPackage);
         final boolean cacheAllFrames = Boolean.TRUE.equals(call.argument(_argumentCacheAllFrames));
         final double maxFrameRate = call.argument(_argumentMaxFrameRate) == null ? 0 : ((Number) call.argument(_argumentMaxFrameRate)).doubleValue();
+        final int targetWidth = call.argument(_argumentTargetWidth) == null ? 0 : ((Number) call.argument(_argumentTargetWidth)).intValue();
+        final int targetHeight = call.argument(_argumentTargetHeight) == null ? 0 : ((Number) call.argument(_argumentTargetHeight)).intValue();
+
+        // 同一资源 + 同一 target 尺寸 + 同一帧率上限 在进程内全局共享 decoder/cache。
+        // bytes 数据源不参与共享（无稳定标识），传 null cacheKey 让 render 走独立条目。
+        final String cacheKey = buildImageCacheKey(assetName, flutterPackage, url, targetWidth, targetHeight, maxFrameRate);
 
         if (bytes != null) {
-            buildImageRenderAsync(PAGFile.Load(bytes), (float) maxFrameRate, cacheAllFrames, call, result);
+            buildImageRenderAsync(null, PAGFile.Load(bytes), (float) maxFrameRate, targetWidth, targetHeight, cacheAllFrames, call, result);
         } else if (assetName != null) {
             String assetKey;
             if (flutterAssets != null) {
@@ -622,7 +630,7 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
                 final PAGFile composition = PAGFile.Load(context.getAssets(), finalAssetKey);
                 handler.post(() -> {
                     if (!isEngineAttached) return;
-                    buildImageRenderAsync(composition, (float) maxFrameRate, cacheAllFrames, call, result);
+                    buildImageRenderAsync(cacheKey, composition, (float) maxFrameRate, targetWidth, targetHeight, cacheAllFrames, call, result);
                 });
             });
         } else if (url != null) {
@@ -635,7 +643,7 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
                             result.error("-1100", "url资源加载错误: " + url, null);
                             return;
                         }
-                        buildImageRenderAsync(PAGFile.Load(data), (float) maxFrameRate, cacheAllFrames, call, result);
+                        buildImageRenderAsync(cacheKey, PAGFile.Load(data), (float) maxFrameRate, targetWidth, targetHeight, cacheAllFrames, call, result);
                     });
                     return null;
                 }
@@ -645,8 +653,23 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
         }
     }
 
-    private void buildImageRenderAsync(final PAGFile composition,
+    private static String buildImageCacheKey(String assetName, String flutterPackage, String url,
+                                             int targetWidth, int targetHeight, double maxFrameRate) {
+        if (assetName != null) {
+            return "asset|" + (flutterPackage == null ? "" : flutterPackage) + "|" + assetName +
+                    "|" + targetWidth + "x" + targetHeight + "|" + maxFrameRate;
+        }
+        if (url != null) {
+            return "url|" + url + "|" + targetWidth + "x" + targetHeight + "|" + maxFrameRate;
+        }
+        return null;
+    }
+
+    private void buildImageRenderAsync(final String cacheKey,
+                                       final PAGFile composition,
                                        final float maxFrameRate,
+                                       final int targetWidth,
+                                       final int targetHeight,
                                        final boolean cacheAllFrames,
                                        final MethodCall call,
                                        final Result result) {
@@ -655,16 +678,13 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
             return;
         }
         WorkThreadExecutor.getInstance().post(() -> {
-            final FlutterPagImageRender render = FlutterPagImageRender.create(composition, maxFrameRate, cacheAllFrames);
+            final FlutterPagImageRender render = FlutterPagImageRender.create(cacheKey, composition, maxFrameRate, targetWidth, targetHeight, cacheAllFrames);
             if (render == null) {
                 handler.post(() -> {
                     if (!isEngineAttached) return;
                     result.error("-1103", "PAGDecoder 初始化失败", null);
                 });
                 return;
-            }
-            if (cacheAllFrames) {
-                render.prepareCache();
             }
             final int renderId = imageRenderIdGen.getAndIncrement();
             handler.post(() -> {
