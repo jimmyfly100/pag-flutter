@@ -1,3 +1,13 @@
+## 1.0.11
+* 新增 `PAGImageView`：借鉴 libpag PAGImageView 的实现，Android 上通过 `PAGDecoder` 把每一帧渲染到一块
+  共享内存（DirectByteBuffer），Flutter 侧通过 `dart:ffi` 零拷贝读取并用 `RawImage` 显示。整个过程不
+  向 Flutter `TextureRegistry` 注册任何 SurfaceProducer，从根本上解决了同屏 PAG 动画过多导致 EGL
+  Surface / HardwareBuffer 资源耗尽的问题。
+* `PAGImageView` 支持 `cacheAllFramesInMemory`（一次性把所有帧缓存到内存）和 `maxFrameRate`
+  （限制解码帧率）两个可选参数，API 与 `PAGView` 完全对齐，包含 `start/pause/stop/setProgress/
+  getLayersUnderPoint` 控制接口及全套播放事件回调。
+* 非 Android 平台上 `PAGImageView` 会透明回退到 `PAGView`，无需用户判断平台。
+
 ## 1.0.10
 * 修复 Flutter 3.27+ 上 Impeller(Vulkan) 后端在 App 进入后台 / 低内存场景下崩溃的问题
   （`Unable to allocate Vulkan Image: ErrorInitializationFailed` → `Check failed: back_texture`）。

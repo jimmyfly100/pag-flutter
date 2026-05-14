@@ -32,67 +32,141 @@ class MyHome extends StatefulWidget {
 ///PAG用于ListView，用于测试加载速度
 class _MyListHomeState extends State<MyHome> {
   bool visible = false;
+  bool useImageView = false;
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        TextButton(
-          child: Container(
-            width: 100,
-            height: 50,
-            alignment: Alignment.center,
-            color: Color.fromARGB(255, 100, 255, 100),
-            child: Text(
-                'Test'
+        const SizedBox(height: 40,),
+        Row(
+          children: [
+            TextButton(
+              child: Container(
+                width: 100,
+                height: 50,
+                alignment: Alignment.center,
+                color: Color.fromARGB(255, 100, 255, 100),
+                child: Text(visible ? 'Hide' : 'Show'),
+              ),
+              onPressed: () {
+                setState(() {
+                  visible = !visible;
+                });
+              },
             ),
-          ),
-          onPressed: (){
-            setState(() {
-              visible = !visible;
-            });
-          },
-
+            TextButton(
+              child: Container(
+                width: 160,
+                height: 50,
+                alignment: Alignment.center,
+                color: useImageView
+                    ? const Color.fromARGB(255, 255, 180, 100)
+                    : const Color.fromARGB(255, 180, 180, 255),
+                child: Text(useImageView ? 'ImageView mode' : 'Surface mode'),
+              ),
+              onPressed: () {
+                setState(() {
+                  useImageView = !useImageView;
+                });
+              },
+            ),
+          ],
         ),
         Expanded(
             child: Visibility(
               visible: visible,
-              child: ListView.builder(
-                  itemCount: 300,
-                  // cacheExtent: 3000.0,
-                  itemBuilder: (context, index) {
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        PAGView.asset(
-                          'data/${index % 5}.pag',
-                          width: (index % 7) * 10 + 10,
-                          height: (index % 7) * 10 + 10,
-                          // 'data/large.pag',
-                          repeatCount: PAGView.REPEAT_COUNT_LOOP,
-                          initProgress: 0.25,
-                          autoPlay: true,
-                          // reuse: index % 4 != 0,
-                          key: ValueKey(index),
-                        ),
-                        Visibility(child: PAGView.network(
-                          "https://svipwebwx-30096.sz.gfp.tencent-cloud.com/file1647585475981.pag",
-                          repeatCount: PAGView.REPEAT_COUNT_LOOP,
-                          initProgress: 0.25,
-                          // width: 100,
-                          // height: 100,
-                          autoPlay: true,
-                          key: ValueKey(index),
-                        ),
-                          visible: index % 6 == 0,
-                        )
-                      ],
-                    );
-                  }
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  const crossAxisCount = 8;
+                  const spacing = 4.0;
+                  final cellSize =
+                      (constraints.maxWidth - spacing * (crossAxisCount - 1) - 8) /
+                          crossAxisCount;
+                  return GridView.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: crossAxisCount,
+                      mainAxisSpacing: spacing,
+                      crossAxisSpacing: spacing,
+                      childAspectRatio: 1,
+                    ),
+                    padding: const EdgeInsets.all(4),
+                    itemCount: 800,
+                    itemBuilder: (context, index) {
+                      // 每 12 个里穿插一个网络资源，便于同时验证 url 路径
+                      if (index % 12 == 11) {
+                        return _buildPag(
+                          url:
+                              'https://svipwebwx-30096.sz.gfp.tencent-cloud.com/file1647585475981.pag',
+                          width: cellSize,
+                          height: cellSize,
+                          itemKey: ValueKey('net_$index'),
+                        );
+                      }
+                      return _buildPag(
+                        assetName: 'data/${index % 5}.pag',
+                        width: cellSize,
+                        height: cellSize,
+                        itemKey: ValueKey('asset_$index'),
+                      );
+                    },
+                  );
+                },
               ),
             )
         ),
       ],
+    );
+  }
+
+  Widget _buildPag({
+    String? assetName,
+    String? url,
+    double? width,
+    double? height,
+    Key? itemKey,
+  }) {
+    if (useImageView) {
+      if (assetName != null) {
+        return PAGImageView.asset(
+          assetName,
+          width: width,
+          height: height,
+          repeatCount: PAGImageView.REPEAT_COUNT_LOOP,
+          initProgress: 0.25,
+          autoPlay: true,
+          key: itemKey,
+        );
+      }
+      return PAGImageView.network(
+        url,
+        width: width,
+        height: height,
+        repeatCount: PAGImageView.REPEAT_COUNT_LOOP,
+        initProgress: 0.25,
+        autoPlay: true,
+        key: itemKey,
+      );
+    }
+    if (assetName != null) {
+      return PAGView.asset(
+        assetName,
+        width: width,
+        height: height,
+        repeatCount: PAGView.REPEAT_COUNT_LOOP,
+        initProgress: 0.25,
+        autoPlay: true,
+        key: itemKey,
+      );
+    }
+    return PAGView.network(
+      url,
+      width: width,
+      height: height,
+      repeatCount: PAGView.REPEAT_COUNT_LOOP,
+      initProgress: 0.25,
+      autoPlay: true,
+      key: itemKey,
     );
   }
 

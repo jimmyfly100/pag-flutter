@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+export 'pag_image_view.dart';
+
 class PAGView extends StatefulWidget {
   /// 宽高，不建议不设置
   final double? width;

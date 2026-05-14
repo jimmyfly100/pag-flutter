@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
 import io.flutter.plugin.common.MethodCall;
@@ -58,6 +59,10 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
     private final HashMap<String, ReuseItem> reuseMap = new HashMap<>();
     private final HashMap<String, List<Result>> resultMap = new HashMap<>();
 
+    // PAGImageView 模式（不依赖 SurfaceProducer）相关状态
+    private final HashMap<Integer, FlutterPagImageRender> imageRenderMap = new HashMap<>();
+    private final AtomicInteger imageRenderIdGen = new AtomicInteger(1);
+
     // 原生接口
     final static String _nativeInit = "initPag";
     final static String _nativeRelease = "release";
@@ -70,6 +75,12 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
     final static String _nativeSetCacheSize = "setCacheSize";
     final static String _nativeEnableMultiThread = "enableMultiThread";
     final static String _nativeEnableReuse = "enableReuse";
+
+    // PAGImageView 走的方法名（与原 surface 模式接口完全隔离）
+    final static String _nativeImageViewInit = "imageView.init";
+    final static String _nativeImageViewFlush = "imageView.flush";
+    final static String _nativeImageViewRelease = "imageView.release";
+    final static String _nativeImageViewGetPointLayer = "imageView.getLayersUnderPoint";
 
 
     // 参数
@@ -95,6 +106,17 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
     final static String _argumentViewId = "viewId";
     final static String _argumentReuseEnabled = "reuseEnabled";
     final static String _argumentFrameAvailable = "frameAvailable";
+
+    // PAGImageView 相关参数
+    final static String _argumentRenderId = "renderId";
+    final static String _argumentFrameIndex = "frameIndex";
+    final static String _argumentCacheAllFrames = "cacheAllFrames";
+    final static String _argumentMaxFrameRate = "maxFrameRate";
+    final static String _argumentBufferAddress = "bufferAddress";
+    final static String _argumentBufferLength = "bufferLength";
+    final static String _argumentFrameCount = "frameCount";
+    final static String _argumentFrameRate = "frameRate";
+    final static String _argumentDuration = "duration";
 
     // 回调
     final static String _playCallback = "PAGCallback";
@@ -192,6 +214,19 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
             case _nativeEnableReuse:
                 enableReuse(call);
                 result.success("");
+                break;
+            case _nativeImageViewInit:
+                initImageView(call, result);
+                break;
+            case _nativeImageViewFlush:
+                flushImageView(call, result);
+                break;
+            case _nativeImageViewRelease:
+                releaseImageView(call);
+                result.success("");
+                break;
+            case _nativeImageViewGetPointLayer:
+                result.success(getImageViewLayersUnderPoint(call));
                 break;
             default:
                 result.notImplemented();
@@ -555,6 +590,151 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
         }
     }
 
+    // ===================== PAGImageView 实现（不走 SurfaceProducer） =====================
+
+    private void initImageView(final MethodCall call, final Result result) {
+        final String assetName = call.argument(_argumentAssetName);
+        final byte[] bytes = call.argument(_argumentBytes);
+        final String url = call.argument(_argumentUrl);
+        final String flutterPackage = call.argument(_argumentPackage);
+        final boolean cacheAllFrames = Boolean.TRUE.equals(call.argument(_argumentCacheAllFrames));
+        final double maxFrameRate = call.argument(_argumentMaxFrameRate) == null ? 0 : ((Number) call.argument(_argumentMaxFrameRate)).doubleValue();
+
+        if (bytes != null) {
+            buildImageRenderAsync(PAGFile.Load(bytes), (float) maxFrameRate, cacheAllFrames, call, result);
+        } else if (assetName != null) {
+            String assetKey;
+            if (flutterAssets != null) {
+                if (flutterPackage == null || flutterPackage.isEmpty()) {
+                    assetKey = flutterAssets.getAssetFilePathByName(assetName);
+                } else {
+                    assetKey = flutterAssets.getAssetFilePathByName(assetName, flutterPackage);
+                }
+            } else {
+                assetKey = "";
+            }
+            if (assetKey == null) {
+                result.error("-1100", "asset资源加载错误: " + assetName, null);
+                return;
+            }
+            final String finalAssetKey = assetKey;
+            WorkThreadExecutor.getInstance().post(() -> {
+                final PAGFile composition = PAGFile.Load(context.getAssets(), finalAssetKey);
+                handler.post(() -> {
+                    if (!isEngineAttached) return;
+                    buildImageRenderAsync(composition, (float) maxFrameRate, cacheAllFrames, call, result);
+                });
+            });
+        } else if (url != null) {
+            DataLoadHelper.INSTANCE.loadPag(url, new Function1<byte[], Unit>() {
+                @Override
+                public Unit invoke(final byte[] data) {
+                    handler.post(() -> {
+                        if (!isEngineAttached) return;
+                        if (data == null) {
+                            result.error("-1100", "url资源加载错误: " + url, null);
+                            return;
+                        }
+                        buildImageRenderAsync(PAGFile.Load(data), (float) maxFrameRate, cacheAllFrames, call, result);
+                    });
+                    return null;
+                }
+            }, DataLoadHelper.FROM_PLUGIN);
+        } else {
+            result.error("-1100", "未添加资源", null);
+        }
+    }
+
+    private void buildImageRenderAsync(final PAGFile composition,
+                                       final float maxFrameRate,
+                                       final boolean cacheAllFrames,
+                                       final MethodCall call,
+                                       final Result result) {
+        if (composition == null) {
+            result.error("-1100", "load composition is null! " + call.argument(_argumentAssetName), null);
+            return;
+        }
+        WorkThreadExecutor.getInstance().post(() -> {
+            final FlutterPagImageRender render = FlutterPagImageRender.create(composition, maxFrameRate, cacheAllFrames);
+            if (render == null) {
+                handler.post(() -> {
+                    if (!isEngineAttached) return;
+                    result.error("-1103", "PAGDecoder 初始化失败", null);
+                });
+                return;
+            }
+            if (cacheAllFrames) {
+                render.prepareCache();
+            }
+            final int renderId = imageRenderIdGen.getAndIncrement();
+            handler.post(() -> {
+                if (!isEngineAttached) {
+                    render.release();
+                    return;
+                }
+                imageRenderMap.put(renderId, render);
+                HashMap<String, Object> ret = new HashMap<>();
+                ret.put(_argumentRenderId, renderId);
+                ret.put(_argumentWidth, (double) render.width());
+                ret.put(_argumentHeight, (double) render.height());
+                ret.put(_argumentFrameCount, render.numFrames());
+                ret.put(_argumentFrameRate, (double) render.frameRate());
+                ret.put(_argumentDuration, render.duration());
+                ret.put(_argumentBufferAddress, render.bufferAddress());
+                ret.put(_argumentBufferLength, render.bufferLength());
+                result.success(ret);
+            });
+        });
+    }
+
+    private void flushImageView(final MethodCall call, final Result result) {
+        Integer renderId = call.argument(_argumentRenderId);
+        Integer frameIndex = call.argument(_argumentFrameIndex);
+        if (renderId == null || frameIndex == null) {
+            result.error("-1104", "renderId/frameIndex 缺失", null);
+            return;
+        }
+        final FlutterPagImageRender render = imageRenderMap.get(renderId);
+        if (render == null || render.isReleased()) {
+            result.error("-1105", "image render 不存在或已释放", null);
+            return;
+        }
+        final int idx = frameIndex;
+        WorkThreadExecutor.getInstance().post(() -> {
+            final boolean ok = render.readFrameInto(idx);
+            handler.post(() -> {
+                if (!isEngineAttached) return;
+                result.success(ok);
+            });
+        });
+    }
+
+    private void releaseImageView(final MethodCall call) {
+        Integer renderId = call.argument(_argumentRenderId);
+        if (renderId == null) return;
+        final FlutterPagImageRender render = imageRenderMap.remove(renderId);
+        if (render == null) return;
+        WorkThreadExecutor.getInstance().post(render::release);
+    }
+
+    private List<String> getImageViewLayersUnderPoint(MethodCall call) {
+        Integer renderId = call.argument(_argumentRenderId);
+        List<String> names = new ArrayList<>();
+        if (renderId == null) return names;
+        FlutterPagImageRender render = imageRenderMap.get(renderId);
+        if (render == null) return names;
+        Double x = call.argument(_argumentPointX);
+        Double y = call.argument(_argumentPointY);
+        if (x == null || y == null) return names;
+        String[] arr = render.layerNamesUnderPoint(x.floatValue(), y.floatValue());
+        for (String name : arr) {
+            if (name != null) names.add(name);
+        }
+        return names;
+    }
+
+    // ===================================================================================
+
     List<String> getLayersUnderPoint(MethodCall call) {
         FlutterPagPlayer flutterPagPlayer = getFlutterPagPlayer(call);
 
@@ -596,12 +776,16 @@ public class FlutterPagPlugin implements FlutterPlugin, MethodCallHandler {
         for (TextureRegistry.SurfaceProducer entry : entryMap.values()) {
             entry.release();
         }
+        for (FlutterPagImageRender render : imageRenderMap.values()) {
+            render.release();
+        }
         freeEntryPool.clear();
         preFreeEntryPool.clear();
         reuseMap.clear();
         resultMap.clear();
         layerMap.clear();
         entryMap.clear();
+        imageRenderMap.clear();
     }
 
     @Override
